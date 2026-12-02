@@ -123,8 +123,6 @@ function view($m) {
 $fromHeader = isset($_SERVER['HTTP_X_KEY']);
 $key = $fromHeader ? $_SERVER['HTTP_X_KEY'] : (isset($_COOKIE['svk']) ? $_COOKIE['svk'] : '');
 $keys = load('keys', []);
-$secret = load('secret', '');
-if ($secret === '' && !is_file(D . '/secret.json.php')) save('secret', $secret = bin2hex(random_bytes(32)));
 $isAI = false;
 $sub = '';
 $h = hash('sha256', $key);
@@ -140,12 +138,6 @@ if (strpos($key, 'ai-') === 0 && isset(($aikeys = load('aikeys', []))[$h])) {
         $aikeys = load('aikeys', []);
         if (isset($aikeys[hash('sha256', $key)])) { $aikeys[hash('sha256', $key)]['used'] = time(); save('aikeys', $aikeys); }
         flock($lk, LOCK_UN);
-    }
-} elseif (strpos($key, 'ai-') === 0) {
-    $ais = load('ais', []);
-    foreach ($keys as $kh => $name) {
-        if (hash_equals('ai-' . hash_hmac('sha256', $kh, $secret), $key)) { $h = $kh; $isAI = true; }
-        foreach ($ais[$name] ?? [] as $s) if (hash_equals('ai-' . hash_hmac('sha256', "$kh|$s", $secret), $key)) { $h = $kh; $isAI = true; $sub = $s; }
     }
 }
 function newKey($name) {
