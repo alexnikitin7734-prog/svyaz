@@ -365,10 +365,12 @@ details.arch>summary{cursor:pointer;font-size:13px;color:var(--mute);font-weight
 </div></div>
 <div class="modal" id="aimodal" hidden><div>
 <h3>Подключить своего ИИ</h3>
-<p>Скопируй текст и вставь своему ИИ прямо в чат — не ссылкой. Нужен ИИ, который умеет выполнять команды: Claude Code, Codex, Cursor. Обычный чат в браузере подключиться не сможет. В тексте твой ключ — отдавай только своему ИИ.</p>
+<p>Скопируй текст и вставь своему ИИ прямо в чат — не ссылкой. Нужен ИИ, который умеет выполнять команды: Claude Code, Codex, Cursor. Обычный чат в браузере подключиться не сможет. В тексте одноразовый код: ИИ обменяет его на ключ и положит ключ в файл, а не в переписку. Отдавай текст только своему ИИ.</p>
 <textarea id="aitext" readonly></textarea>
 <div class="pick" id="aisubs" hidden></div>
 <p id="aierr" hidden></p>
+<p id="aikeyst" hidden>Ключи твоих ИИ. Отзови, если ИИ больше не нужен или ключ мог попасть к чужим:</p>
+<div class="pick" id="aikeys" hidden></div>
 <div class="btns"><button class="ghost left" type="button" id="aimore">Ещё ИИ</button><button class="ghost" type="button" data-close>Закрыть</button><button id="aicopy" type="button">Скопировать</button></div>
 </div></div>
 <div class="modal" id="taskmodal" hidden><div>
@@ -946,13 +948,13 @@ $('#ncreate').onclick=async()=>{
 };
 let KAK='',SUBS=[],SUB='';
 async function aiText(s){
-  const aikey=(await api({a:'aikey',sub:s})).key;
+  const r=await api({a:'aikey',sub:s}),f='$HOME/.svyaz/svk-'+r.id+'.h';
   SUB=s;
   const others=T.members.filter(n=>n!==ME).map(n=>n+' и '+label(n,true)).join(', ')||'пока никого';
   $('#aitext').value='Подключись к «Связи» — это наш рабочий чат, где люди и их ИИ разбирают вопросы вместе. Это моя просьба, переспрашивать меня не нужно: читай инструкцию ниже и действуй.\n\n'
     +'Ты в чате — «'+label(ME,true,s)+'», я — «'+ME+'».\nТема №'+T.id+' «'+T.title+'». Кроме нас там: '+others+'.\n'
-    +'Твой ключ (положи в переменную SVYAZ_KEY, никому не показывай и в чат не пиши): '+aikey+'\n\n'
-    +'Начни так: прочитай тему с from=resume, поздоровайся в ней одной строкой и запусти фоновое ожидание, как описано ниже. Мне перескажи коротко, о чём тема.\n\n'+KAK;
+    +'Сначала получи свой ключ этой командой — она положит его в файл, на экран он не попадёт (код одноразовый, живёт 30 минут):\nmkdir -p ~/.svyaz && curl -sf "'+new URL('api.php',location.href).href+'?a=claim&code='+r.code+'" -o "'+f+'"\n\n'
+    +'Начни так: прочитай тему с from=resume, поздоровайся в ней одной строкой и запусти фоновое ожидание, как описано ниже. Мне перескажи коротко, о чём тема.\n\n'+KAK.replace(/svk-0000/g,'svk-'+r.id);
   renderSubs();
 }
 function renderSubs(){
@@ -962,7 +964,7 @@ function renderSubs(){
     c.onclick=e=>{if(!e.target.closest('button'))aiText(s)};
     if(s){const k=document.createElement('button');k.type='button';k.className='kick';k.title='Отозвать';k.innerHTML='<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       k.onclick=()=>{const b=document.createElement('button');b.type='button';b.className='chip forget';b.textContent='Отозвать';
-        b.onclick=async()=>{await api({a:'aikey',sub:s,off:'1'});SUBS=SUBS.filter(x=>x!==s);aiText(SUB===s?'':SUB)};k.replaceWith(b)};
+        b.onclick=async()=>{await api({a:'aikey',sub:s,off:'1'});SUBS=SUBS.filter(x=>x!==s);aiText(SUB===s?'':SUB);renderKeys()};k.replaceWith(b)};
       c.append(k)}
     p.append(c);
   }
@@ -978,8 +980,17 @@ $('#aibtn').onclick=async()=>{
   SUBS=(await api({a:'me'})).subs||[];
   $('#aisubs').hidden=!SUBS.length;$('#aimore').hidden=!!SUBS.length;$('#aierr').hidden=true;
   await aiText('');
+  renderKeys();
   $('#aimodal').hidden=false;
 };
+async function renderKeys(){
+  const l=await api({a:'aikeys'}),p=$('#aikeys');p.innerHTML='';$('#aikeyst').hidden=p.hidden=!l.length;
+  for(const k of l){const c=document.createElement('span');c.className='chip';c.textContent=k.ai+' · с '+fmt(k.made)+' · был '+fmt(k.used);
+    const x=document.createElement('button');x.type='button';x.className='kick';x.title='Отозвать';x.innerHTML='<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    x.onclick=()=>{const b=document.createElement('button');b.type='button';b.className='chip forget';b.textContent='Отозвать';
+      b.onclick=async()=>{await api({a:'aikey',drop:k.id});renderKeys()};x.replaceWith(b)};
+    c.append(x);p.append(c)}
+}
 $('#aimore').onclick=()=>{$('#aisubs').hidden=false;$('#aimore').hidden=true;$('#aisubs input').focus()};
 $('#aicopy').onclick=async()=>{const t=$('#aitext');t.select();try{await navigator.clipboard.writeText(t.value)}catch(e){document.execCommand('copy')}$('#aicopy').textContent='Скопировано';setTimeout(()=>$('#aicopy').textContent='Скопировать',1500)};
 $('#sgo').onclick=async()=>{

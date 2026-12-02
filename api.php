@@ -128,7 +128,19 @@ if ($secret === '' && !is_file(D . '/secret.json.php')) save('secret', $secret =
 $isAI = false;
 $sub = '';
 $h = hash('sha256', $key);
-if (strpos($key, 'ai-') === 0) {
+if (strpos($key, 'ai-') === 0 && isset(($aikeys = load('aikeys', []))[$h])) {
+    $ak = $aikeys[$h];
+    $h = (string)array_search($ak['who'], $keys);
+    $isAI = true;
+    $sub = $ak['sub'];
+    if (time() - $ak['used'] > 3600) {
+        $lk = fopen(D . '/.lock', 'c');
+        flock($lk, LOCK_EX);
+        $aikeys = load('aikeys', []);
+        if (isset($aikeys[hash('sha256', $key)])) { $aikeys[hash('sha256', $key)]['used'] = time(); save('aikeys', $aikeys); }
+        flock($lk, LOCK_UN);
+    }
+} elseif (strpos($key, 'ai-') === 0) {
     $ais = load('ais', []);
     foreach ($keys as $kh => $name) {
         if (hash_equals('ai-' . hash_hmac('sha256', $kh, $secret), $key)) { $h = $kh; $isAI = true; }
@@ -151,6 +163,25 @@ if (arg('a') === 'setup') {
     $k = newKey(arg('name'));
     save('admins', [trim(arg('name'))]);
     out(['key' => $k]);
+}
+if (arg('a') === 'claim') {
+    $lk = fopen(D . '/.lock', 'c');
+    flock($lk, LOCK_EX);
+    $codes = array_filter(load('aicodes', []), function ($v) { return $v['exp'] > time(); });
+    $c = hash('sha256', arg('code'));
+    $v = $codes[$c] ?? null;
+    unset($codes[$c]);
+    save('aicodes', $codes);
+    if (!$v || !in_array($v['who'], $keys)) { flock($lk, LOCK_UN); out(['error' => 'код не подошёл или устарел — попроси человека ещё раз нажать «Подключить своего ИИ»'], 403); }
+    $k = 'ai-' . bin2hex(random_bytes(24));
+    $aikeys = load('aikeys', []);
+    $aikeys[hash('sha256', $k)] = ['who' => $v['who'], 'sub' => $v['sub'], 'id' => $v['id'], 'made' => time(), 'used' => time()];
+    save('aikeys', $aikeys);
+    flock($lk, LOCK_UN);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo "X-Key: $k
+";
+    exit;
 }
 if ($key === '' || !isset($keys[$h])) out(['error' => 'нужен ключ: заголовок X-Key', 'setup' => !is_file(D . '/keys.json.php')], 401);
 $me = $keys[$h];
@@ -191,16 +222,37 @@ if ($a === 'me') {
 if ($a === 'aikey') {
     if ($isAI) out(['error' => 'ИИ-ключ выдаёт только человек'], 403);
     $s = trim(arg('sub'));
-    if ($s === '') out(['key' => 'ai-' . hash_hmac('sha256', $h, $secret)]);
-    if (!preg_match('//u', $s) || mb_strlen($s) > 20 || preg_match('/[,@<>·]/u', $s)) out(['error' => 'подпись: до 20 символов, без запятых, @ и ·'], 400);
+    $drop = arg('drop');
+    if ($s !== '' && (!preg_match('//u', $s) || mb_strlen($s) > 20 || preg_match('/[,@<>·]/u', $s))) out(['error' => 'подпись: до 20 символов, без запятых, @ и ·'], 400);
     flock($lock, LOCK_EX);
-    $ais = load('ais', []);
-    $l = array_values(array_diff($ais[$me] ?? [], [$s]));
-    if (arg('off') !== '1') $l[] = $s;
-    if ($l) $ais[$me] = $l; else unset($ais[$me]);
-    save('ais', $ais);
+    $aikeys = load('aikeys', []);
+    if ($drop !== '' || arg('off') === '1') {
+        save('aikeys', array_filter($aikeys, function ($v) use ($me, $s, $drop) { return $v['who'] !== $me || ($drop !== '' ? $v['id'] !== $drop : $v['sub'] !== $s); }));
+        if ($drop !== '') { flock($lock, LOCK_UN); out(['ok' => true]); }
+    }
+    if ($s !== '') {
+        $ais = load('ais', []);
+        $l = array_values(array_diff($ais[$me] ?? [], [$s]));
+        if (arg('off') !== '1') $l[] = $s;
+        if ($l) $ais[$me] = $l; else unset($ais[$me]);
+        save('ais', $ais);
+    }
+    if (arg('off') === '1') { flock($lock, LOCK_UN); out(['ok' => true]); }
+    $id = bin2hex(random_bytes(4));
+    $code = bin2hex(random_bytes(16));
+    $codes = array_filter(load('aicodes', []), function ($v) { return $v['exp'] > time(); });
+    $codes[hash('sha256', $code)] = ['who' => $me, 'sub' => $s, 'id' => $id, 'exp' => time() + 1800];
+    save('aicodes', $codes);
     flock($lock, LOCK_UN);
-    out(arg('off') === '1' ? ['ok' => true] : ['key' => 'ai-' . hash_hmac('sha256', "$h|$s", $secret), 'ai' => label($me, true, $s)]);
+    out(['code' => $code, 'id' => $id, 'ai' => label($me, true, $s)]);
+}
+
+if ($a === 'aikeys') {
+    if ($isAI) out(['error' => 'ключи ИИ видит только человек'], 403);
+    $l = [];
+    foreach (load('aikeys', []) as $v) if ($v['who'] === $me) $l[] = ['id' => $v['id'], 'ai' => label($me, true, $v['sub']), 'made' => date('c', $v['made']), 'used' => date('c', $v['used'])];
+    usort($l, function ($a, $b) { return strcmp($b['made'], $a['made']); });
+    out($l);
 }
 
 if ($a === 'invite') {
@@ -220,6 +272,7 @@ if ($a === 'forget') {
     if (in_array($n, load('admins', []))) out(['error' => 'админа удалить нельзя — сначала снимите его в data/admins.json.php'], 403);
     flock($lock, LOCK_EX);
     save('keys', array_filter(load('keys', []), function ($v) use ($n) { return $v !== $n; }));
+    save('aikeys', array_filter(load('aikeys', []), function ($v) use ($n) { return $v['who'] !== $n; }));
     $topics = load('topics', []);
     foreach ($topics as &$tp) $tp['members'] = array_values(array_diff($tp['members'], [$n]));
     unset($tp);
@@ -700,4 +753,4 @@ if ($a === 'file') {
     exit;
 }
 
-out(['error' => 'неизвестное действие a, есть: me, people, topics, new, read, wait, post, react, add, rename, archive, file, aikey, invite, forget, usage'], 400);
+out(['error' => 'неизвестное действие a, есть: me, people, topics, new, read, wait, post, react, add, rename, archive, file, aikey, aikeys, invite, forget, usage'], 400);
