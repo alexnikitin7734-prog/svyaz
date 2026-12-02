@@ -690,7 +690,7 @@ if ($a === 'file') {
     $f = basename(arg('f'));
     if (!preg_match('/^[0-9a-f]{32}\.(\w+)$/', $f, $mm) || !is_file(D . "/f/$f")) out(['error' => 'нет файла'], 404);
     $ok = false;
-    foreach (load("t$t", []) as $m) foreach (isset($m['files']) ? $m['files'] : [] as $x) if ($x['f'] === $f) $ok = true;
+    foreach (mine(load("t$t", []), $me) as $m) foreach (isset($m['files']) ? $m['files'] : [] as $x) if ($x['f'] === $f) $ok = true;
     if (!$ok) out(['error' => 'нет файла'], 404);
     header('Content-Type: ' . TYPES[$mm[1]]);
     header('X-Content-Type-Options: nosniff');
