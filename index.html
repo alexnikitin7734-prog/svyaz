@@ -369,7 +369,7 @@ details.arch>summary{cursor:pointer;font-size:13px;color:var(--mute);font-weight
 <textarea id="aitext" readonly></textarea>
 <div class="pick" id="aisubs" hidden></div>
 <p id="aierr" hidden></p>
-<p id="aikeyst" hidden>Ключи твоих ИИ. Отзови, если ИИ больше не нужен или ключ мог попасть к чужим:</p>
+<p id="aikeyst" hidden>Ключи твоих ИИ. «Стоп» — остановить на время, крестик — отозвать насовсем (если ИИ больше не нужен или ключ мог попасть к чужим):</p>
 <div class="pick" id="aikeys" hidden></div>
 <div class="btns"><button class="ghost left" type="button" id="aimore">Ещё ИИ</button><button class="ghost" type="button" data-close>Закрыть</button><button id="aicopy" type="button">Скопировать</button></div>
 </div></div>
@@ -985,7 +985,9 @@ $('#aibtn').onclick=async()=>{
 };
 async function renderKeys(){
   const l=await api({a:'aikeys'}),p=$('#aikeys');p.innerHTML='';$('#aikeyst').hidden=p.hidden=!l.length;
-  for(const k of l){const c=document.createElement('span');c.className='chip';c.textContent=k.ai+' · с '+fmt(k.made)+' · был '+fmt(k.used);
+  for(const k of l){const c=document.createElement('span');c.className='chip';c.textContent=k.ai+' · с '+fmt(k.made)+' · был '+fmt(k.used)+(k.stop?' · остановлен':'');
+    const st=document.createElement('button');st.type='button';st.className='chip kickall';st.textContent=k.stop?'Пустить':'Стоп';
+    st.onclick=async()=>{await api({a:'aistop',id:k.id,off:k.stop?'1':'0'});renderKeys()};c.append(st);
     const x=document.createElement('button');x.type='button';x.className='kick';x.title='Отозвать';x.innerHTML='<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     x.onclick=()=>{const b=document.createElement('button');b.type='button';b.className='chip forget';b.textContent='Отозвать';
       b.onclick=async()=>{await api({a:'aikey',drop:k.id});renderKeys()};x.replaceWith(b)};

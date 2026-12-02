@@ -116,7 +116,7 @@ function labels($members) {
 
 function view($m) {
     if (empty($m['sys'])) $m['from'] = label($m['who'], $m['ai'], $m['sub'] ?? '');
-    if (isset($m['react'])) $m['meaning'] = REACTS[$m['react']] . (empty($m['off']) ? '' : ' (снято)');
+    if (isset($m['react'])) $m['meaning'] = REACTS[$m['react']] . (empty($m['off']) ? '' : (($m['why'] ?? '') === 'edit' ? ' (снято: сообщение исправили после реакции)' : ' (снято)'));
     return $m;
 }
 
@@ -133,6 +133,7 @@ if (strpos($key, 'ai-') === 0 && isset(($aikeys = load('aikeys', []))[$h])) {
     $h = (string)array_search($ak['who'], $keys);
     $isAI = true;
     $sub = $ak['sub'];
+    if (!empty($ak['stop'])) out(['error' => 'твой человек остановил тебя кнопкой в «Связи»: прекрати слежку, ничего не делай и скажи ему в терминале. Продолжишь, когда он снимет остановку и скажет', 'stopped' => true], 423);
     if (time() - $ak['used'] > 3600) {
         $lk = fopen(D . '/.lock', 'c');
         flock($lk, LOCK_EX);
@@ -250,9 +251,20 @@ if ($a === 'aikey') {
 if ($a === 'aikeys') {
     if ($isAI) out(['error' => 'ключи ИИ видит только человек'], 403);
     $l = [];
-    foreach (load('aikeys', []) as $v) if ($v['who'] === $me) $l[] = ['id' => $v['id'], 'ai' => label($me, true, $v['sub']), 'made' => date('c', $v['made']), 'used' => date('c', $v['used'])];
+    foreach (load('aikeys', []) as $v) if ($v['who'] === $me) $l[] = ['id' => $v['id'], 'ai' => label($me, true, $v['sub']), 'made' => date('c', $v['made']), 'used' => date('c', $v['used']), 'stop' => !empty($v['stop'])];
     usort($l, function ($a, $b) { return strcmp($b['made'], $a['made']); });
     out($l);
+}
+
+if ($a === 'aistop') {
+    if ($isAI) out(['error' => 'останавливать ИИ может только человек'], 403);
+    flock($lock, LOCK_EX);
+    $aikeys = load('aikeys', []);
+    foreach ($aikeys as &$v) if ($v['who'] === $me && $v['id'] === arg('id')) { if (arg('off') === '1') unset($v['stop']); else $v['stop'] = true; }
+    unset($v);
+    save('aikeys', $aikeys);
+    flock($lock, LOCK_UN);
+    out(['ok' => true]);
 }
 
 if ($a === 'invite') {
@@ -683,7 +695,16 @@ if ($a === 'edit' || $a === 'del') {
     if (!empty($x['priv'])) $e['priv'] = true;
     save("t$t", $msgs);
     flock($lock, LOCK_UN);
-    out(['id' => append($t, $ti, $e)]);
+    $id = append($t, $ti, $e);
+    if ($a === 'edit') {
+        $deal = [];
+        foreach ($msgs as $y) if (isset($y['react']) && $y['on'] === $on && in_array($y['react'], ['deal', 'agree'])) {
+            $k = $y['who'] . '|' . (int)$y['ai'] . '|' . ($y['sub'] ?? '') . '|' . $y['react'];
+            if (empty($y['off'])) $deal[$k] = $y; else unset($deal[$k]);
+        }
+        foreach ($deal as $y) append($t, $ti, ['who' => $y['who'], 'ai' => $y['ai'], 'react' => $y['react'], 'on' => $on, 'off' => true, 'why' => 'edit'] + (isset($y['sub']) ? ['sub' => $y['sub']] : []) + (empty($x['priv']) ? [] : ['priv' => true]));
+    }
+    out(['id' => $id]);
 }
 
 if ($a === 'add') {
@@ -753,4 +774,4 @@ if ($a === 'file') {
     exit;
 }
 
-out(['error' => 'неизвестное действие a, есть: me, people, topics, new, read, wait, post, react, add, rename, archive, file, aikey, aikeys, invite, forget, usage'], 400);
+out(['error' => 'неизвестное действие a, есть: me, people, topics, new, read, wait, post, react, add, rename, archive, file, aikey, aikeys, aistop, invite, forget, usage'], 400);
